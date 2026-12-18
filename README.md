@@ -94,7 +94,7 @@ The list button opens a panel with one-tap jumps (Abstract, Method, Results, …
 
 ## Installation
 
-**Use the app (Android):** download `aReader-v1.0.0.apk` from the [Releases](../../releases) page and open it on your phone. Android will ask you to allow installing from this source. The APK is signed with a debug key — fine for personal use, not for the Play Store.
+**Use the app (Android):** download the APK from the [latest release](../../releases/latest) and open it on your phone. Android will ask you to allow installing from this source. The APK is signed with a debug key — fine for personal use, not for the Play Store.
 
 **Build from source** — requirements: Linux/macOS, Node 20+, JDK 17+, Android SDK (platform 37, build-tools 37, NDK 27.1.12297006, CMake 3.22.1).
 

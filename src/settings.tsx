@@ -19,8 +19,10 @@ interface Settings {
   theme: ThemeName;
   fontSize: number; // px, reader body text
   apiKey: string;
+  proxyImages: boolean; // load figures through the app instead of the WebView
+  webview?: string; // last seen WebView (Chrome) version, for diagnostics
 }
-const DEFAULTS: Settings = { theme: 'dark', fontSize: 18, apiKey: '' };
+const DEFAULTS: Settings = { theme: 'dark', fontSize: 18, apiKey: '', proxyImages: false };
 const KEY = 'settings.v1';
 
 interface Ctx extends Settings {

@@ -94,7 +94,7 @@ Liste düğmesi tek dokunuşla atlama (Özet, Yöntem, Sonuçlar, … yalnızca 
 
 ## Kurulum
 
-**Uygulamayı kullanmak (Android):** [Releases](../../releases) sayfasından `aReader-v1.0.0.apk` dosyasını indirip telefonda açın. Android bu kaynaktan yükleme izni isteyecektir. APK debug anahtarıyla imzalıdır — kişisel kullanım için uygundur, Play Store için değildir.
+**Uygulamayı kullanmak (Android):** [Son sürüm](../../releases/latest) sayfasından APK dosyasını indirip telefonda açın. Android bu kaynaktan yükleme izni isteyecektir. APK debug anahtarıyla imzalıdır — kişisel kullanım için uygundur, Play Store için değildir.
 
 **Kaynaktan derleme** — gereksinimler: Linux/macOS, Node 20+, JDK 17+, Android SDK (platform 37, build-tools 37, NDK 27.1.12297006, CMake 3.22.1).
 

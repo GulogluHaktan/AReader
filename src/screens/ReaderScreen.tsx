@@ -4,6 +4,7 @@ import { Animated, AppState, Easing, Linking, Pressable, ScrollView, StyleSheet,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { cleanPaperHtml, fetchFullText, pdfCandidates } from '../api/papers';
+import { fetchAsDataUrl } from '../api/images';
 import { Btn, Loading } from '../components/common';
 import { addReadingSeconds, addToLibrary, getLibraryEntry, getOffline, markFinished, saveOffline, setProgress } from '../db';
 import { convertFromUrl, wrapHtml } from '../pdf/fetchPdf';
@@ -58,8 +59,12 @@ function css(theme: ThemeName, fontSize: number) {
   .ltx_flex_break{display:none!important}
   .ltx_figure img,.ltx_flex_cell img{margin:0 auto}
   figcaption,.ltx_caption,p.cap{font-size:.82em!important;line-height:1.5!important;opacity:.75;margin-top:.6em!important;text-align:left!important}
-  table{border-collapse:collapse;font-size:.78em;display:block;overflow-x:auto;white-space:nowrap}
-  td,th{border-bottom:1px solid ${c.border};padding:5px 10px}
+  /* tables wrap to fit the screen; the figure container scrolls sideways only if still too wide */
+  figure.ltx_table,.ltx_table,.ltx_block.ltx_align_center{overflow-x:auto}
+  table,.ltx_tabular{display:table!important;border-collapse:collapse;font-size:.76em;width:100%!important;max-width:100%;table-layout:auto;white-space:normal!important}
+  tr{display:table-row!important} td,th{display:table-cell!important}
+  td,th{border-bottom:1px solid ${c.border};padding:5px 8px;white-space:normal!important;vertical-align:top;text-align:left!important}
+  th{font-weight:700}
   math[display=block],.ltx_equation,.ltx_equationgroup,.ltx_eqn_table{display:block;overflow-x:auto;overflow-y:hidden;padding:.35em 0;text-align:center!important}
   .ltx_eqn_cell{white-space:nowrap}
   blockquote{border-left:3px solid ${c.accent};margin:1em 0;padding-left:14px;opacity:.9}
@@ -73,7 +78,7 @@ function css(theme: ThemeName, fontSize: number) {
   `;
 }
 
-const bridge = (initialCss: string, restore: number) => `
+const bridge = (initialCss: string, restore: number, proxy: boolean) => `
 (function(){
   if (window.__ar) return; window.__ar = true;
   var st = document.createElement('style'); st.id='ar-style'; st.textContent = ${JSON.stringify(initialCss)};
@@ -88,6 +93,17 @@ const bridge = (initialCss: string, restore: number) => `
     cls(); im.addEventListener('load',cls);
   });
   window.__setCss = function(c){ document.getElementById('ar-style').textContent = c; };
+
+  // images: report broken ones (or all, in proxy mode) so the app can fetch them itself
+  var __rep={};
+  function report(l){ var o=l.filter(function(u){ if(!u||__rep[u]||u.indexOf('data:')===0) return false; __rep[u]=1; return true; }); if(o.length) post({imgs:o}); }
+  window.__fixImg=function(u,d){ [].forEach.call(document.images,function(im){ if(im.src===u){ im.removeAttribute('srcset'); im.src=d; } }); };
+  if(${proxy}){ report([].map.call(document.images,function(i){return i.src;})); }
+  [].forEach.call(document.images,function(im){ im.addEventListener('error',function(){ report([im.src]); }); });
+  window.addEventListener('load',function(){ setTimeout(function(){
+    report([].filter.call(document.images,function(i){return i.complete&&i.naturalWidth===0;}).map(function(i){return i.src;}));
+  },800); });
+  post({ua:navigator.userAgent});
 
   // table of contents
   var hs=[].slice.call(document.querySelectorAll('h1,h2,h3,h4,h6.ltx_title_abstract')).filter(function(h){return h.textContent.trim().length>0;});
@@ -127,7 +143,7 @@ const QUICK: [string, RegExp][] = [
 ];
 
 export default function ReaderScreen({ route, navigation }: any) {
-  const { colors, theme, fontSize, update } = useSettings();
+  const { colors, theme, fontSize, proxyImages, update } = useSettings();
   const paper = route.params.paper;
   const [mode, setMode] = useState<Mode>('loading');
   const [status, setStatus] = useState('Opening…');
@@ -143,6 +159,28 @@ export default function ReaderScreen({ route, navigation }: any) {
   const finishedRef = useRef(false);
   const web = useRef<any>(null);
   const lastSaved = useRef(0);
+  const [webview, setWebview] = useState(0);
+  const [bannerOff, setBannerOff] = useState(false);
+  const settingsWebview = useRef<string | undefined>(undefined);
+  settingsWebview.current = useSettings().webview;
+  const repaired = useRef(new Set<string>());
+
+  // Re-fetch images the WebView could not load, using the app's own network stack.
+  const repairImages = useCallback(async (urls: string[]) => {
+    const queue = urls.filter((u) => !repaired.current.has(u)).slice(0, 80);
+    queue.forEach((u) => repaired.current.add(u));
+    const worker = async () => {
+      for (let u = queue.shift(); u; u = queue.shift()) {
+        try {
+          const data = await fetchAsDataUrl(u);
+          web.current?.injectJavaScript(`window.__fixImg(${JSON.stringify(u)}, ${JSON.stringify(data)}); true;`);
+        } catch {
+          /* leave it broken */
+        }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+  }, []);
   const slide = useRef(new Animated.Value(0)).current;
   const lastActive = useRef(Date.now());
   const loadedAt = useRef(0);
@@ -267,6 +305,15 @@ export default function ReaderScreen({ route, navigation }: any) {
         return;
       }
       if (m.toc) return setToc(m.toc);
+      if (m.ua) {
+        const v = String(m.ua).match(/Chrome\/(\d+)/)?.[1];
+        if (v) {
+          setWebview(parseInt(v, 10));
+          if (settingsWebview.current !== v) update({ webview: v });
+        }
+        return;
+      }
+      if (m.imgs) return repairImages(m.imgs as string[]);
       if (typeof m.a === 'number') setActive(m.a);
       if (typeof m.p === 'number') {
         setProg(m.p);
@@ -284,7 +331,7 @@ export default function ReaderScreen({ route, navigation }: any) {
   );
 
   const injected = useMemo(
-    () => (startAt === null ? '' : bridge(css(theme, fontSize), startAt)),
+    () => (startAt === null ? '' : bridge(css(theme, fontSize), startAt, proxyImages)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [startAt],
   );
@@ -307,6 +354,13 @@ export default function ReaderScreen({ route, navigation }: any) {
         <View style={{ height: 3, width: `${Math.round(progress * 100)}%`, backgroundColor: colors.accent }} />
       </View>
 
+      {webview > 0 && webview < 109 && !bannerOff && (
+        <Pressable onPress={() => setBannerOff(true)} style={{ backgroundColor: colors.accent, paddingHorizontal: 16, paddingVertical: 10 }}>
+          <Text style={{ color: colors.onAccent, fontSize: 13, lineHeight: 18 }}>
+            Your Android System WebView (v{webview}) is too old to draw equations. Update it in the Play Store. Tap to dismiss.
+          </Text>
+        </Pressable>
+      )}
       {mode === 'loading' || startAt === null ? (
         <Loading text={status} />
       ) : mode === 'html' && src ? (
