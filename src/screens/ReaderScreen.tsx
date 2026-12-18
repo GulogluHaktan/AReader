@@ -53,7 +53,8 @@ function css(theme: ThemeName, fontSize: number) {
   img,svg,canvas{max-width:100%!important;height:auto!important}
   img{background:#fff!important;border-radius:8px}
   img.ar-big{display:block;margin:0 auto}
-  img.ar-sm{display:inline-block!important;vertical-align:middle;margin:0 .15em!important;background:transparent!important;border-radius:0}
+  img.ar-sm{display:inline-block!important;vertical-align:middle;margin:0 .15em!important;background:#fff!important;border-radius:3px;padding:1px 2px}
+  svg.ltx_picture{background:#fff;border-radius:8px}
   .ltx_flex_figure{display:flex!important;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:10px}
   .ltx_flex_cell{flex:1 1 42%!important;min-width:140px;width:auto!important;margin:0!important}
   .ltx_flex_break{display:none!important}
