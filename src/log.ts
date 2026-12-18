@@ -30,12 +30,16 @@ export function log(tag: string, msg: string, err?: unknown) {
   persist();
 }
 
+export let webviewVersion = '';
+export const setWebviewVersion = (v: string) => (webviewVersion = v);
+
 export async function getLog(): Promise<string> {
   await load();
   const c: any = Platform.constants ?? {};
   const head = [
     'aReader log',
     `device: ${c.Manufacturer ?? ''} ${c.Model ?? ''} · Android ${Platform.Version}`,
+    `reader WebView: ${webviewVersion || 'unknown (open a paper first)'}`,
     `now: ${new Date().toISOString()}`,
     '',
   ];

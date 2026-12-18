@@ -4,7 +4,7 @@ import { Animated, AppState, Easing, Linking, Pressable, ScrollView, StyleSheet,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { cleanPaperHtml, fetchFullText, pdfCandidates } from '../api/papers';
-import { log } from '../log';
+import { log, setWebviewVersion } from '../log';
 import { fetchAsDataUrl } from '../api/images';
 import { Btn, Loading } from '../components/common';
 import { addReadingSeconds, addToLibrary, getLibraryEntry, getOffline, markFinished, saveOffline, setProgress } from '../db';
@@ -314,6 +314,7 @@ export default function ReaderScreen({ route, navigation }: any) {
         const v = String(m.ua).match(/Chrome\/(\d+)/)?.[1];
         if (v) {
           setWebview(parseInt(v, 10));
+          setWebviewVersion(v);
           if (settingsWebview.current !== v) update({ webview: v });
         }
         return;

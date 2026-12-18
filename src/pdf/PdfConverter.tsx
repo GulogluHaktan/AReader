@@ -21,6 +21,7 @@ let nextId = 1;
 const pending = new Map<number, Pending>();
 let readyWaiters: Array<() => void> = [];
 let isReady = false;
+let engineFatal = '';
 
 /** Convert base64 PDF bytes into reflowable HTML, fully on-device (pdf.js in a hidden WebView). */
 export async function convertPdfBase64(
@@ -38,9 +39,10 @@ export async function convertPdfBase64(
     });
     if (!ok) {
       log('pdf', 'converter engine never started (WebView could not run pdf.js)');
-      throw new Error('PDF engine did not start on this device');
+      throw new Error('PDF engine did not start. Update "Android System WebView" in the Play Store, restart the app and try again.');
     }
   }
+  if (engineFatal) throw new Error(engineFatal);
   return new Promise((resolve, reject) => {
     const id = nextId++;
     let watchdog: any;
@@ -68,13 +70,12 @@ export function PdfConverterHost() {
   const ref = useRef<any>(null);
 
   const html = useMemo(
-    () => `<!doctype html><html><body><script>${esc(PDFJS_MAIN)}</script><script>${esc(CONVERT_JS)}</script>
+    () => `<!doctype html><html><body><script>(function(){var p=function(o){window.ReactNativeWebView.postMessage(JSON.stringify(o));};window.onerror=function(m,s,l){p({log:'js error: '+m+' @'+l});};var m=navigator.userAgent.match(/Chrome\\/(\\d+)/);window.__chrome=m?parseInt(m[1],10):0;p({log:'boot, WebView Chrome/'+window.__chrome});})();</script><script>${esc(PDFJS_MAIN)}</script><script>${esc(CONVERT_JS)}</script>
 <script>
 (function(){
   var post=function(o){window.ReactNativeWebView.postMessage(JSON.stringify(o));};
-  window.onerror=function(m,s,l){post({log:'js error: '+m+' @'+l});};
   window.addEventListener('unhandledrejection',function(e){post({log:'rejection: '+(e.reason&&e.reason.message||e.reason)});});
-  post({log:'engine boot, '+navigator.userAgent.replace(/.*(Chrome\/[\d.]+).*/,'$1')});
+  if(typeof pdfjsLib==='undefined'||typeof convertPdf==='undefined'){post({fatal:'The PDF engine could not run on this phone (Android System WebView '+window.__chrome+' is probably too old). Update "Android System WebView" in the Play Store, then try again.'});return;}
   var WORKER=${JSON.stringify(PDFJS_WORKER).replace(/<\//g, '<\\/')};
   pdfjsLib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([WORKER],{type:'application/javascript'}));
   window.__convert=async function(id,b64){
@@ -103,17 +104,26 @@ export function PdfConverterHost() {
   }, []);
 
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width: 1, height: 1, opacity: 0, overflow: 'hidden' }}>
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width: 64, height: 64, opacity: 0.02, overflow: 'hidden' }}>
     <WebView
       ref={ref}
       source={{ html, baseUrl: 'https://localhost/' }}
       originWhitelist={['*']}
       javaScriptEnabled
+      onLoadEnd={() => log('pdf-js', 'engine page loaded')}
+      androidLayerType="hardware"
       onError={(e: any) => log('pdf-js', 'WebView error', e?.nativeEvent?.description)}
       style={{ width: 300, height: 300 }}
       onMessage={(e: any) => {
         const m = JSON.parse(e.nativeEvent.data);
         if (m.log) return log('pdf-js', m.log);
+        if (m.fatal) {
+          engineFatal = m.fatal;
+          log('pdf-js', `fatal: ${m.fatal}`);
+          readyWaiters.forEach((f) => f());
+          readyWaiters = [];
+          return;
+        }
         if (m.error && !pending.has(m.id)) log('pdf-js', 'error ' + m.error);
         if (m.ready) {
           isReady = true;
