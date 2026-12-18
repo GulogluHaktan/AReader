@@ -1,11 +1,13 @@
-import React from 'react';
-import { ScrollView, Switch, Text, TextInput, View } from 'react-native';
+import React, { useState } from 'react';
+import { Alert, ScrollView, Share, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Btn, Header } from '../components/common';
+import { clearLog, getLog } from '../log';
 import { ThemeName, useSettings } from '../settings';
 
 export default function SettingsScreen() {
   const { colors, theme, fontSize, apiKey, proxyImages, webview, update } = useSettings();
+  const [logText, setLogText] = useState('');
   const label = { color: colors.text, fontWeight: '700' as const, marginTop: 22, marginBottom: 8 };
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top']}>
@@ -35,6 +37,37 @@ export default function SettingsScreen() {
           Reader engine: {webview ? `Android WebView ${webview}` : 'open a paper to detect'}
           {webview && parseInt(webview, 10) < 109 ? ' — too old for equations, update "Android System WebView" in the Play Store.' : ''}
         </Text>
+
+        <Text style={label}>Diagnostics</Text>
+        <Text style={{ color: colors.sub, lineHeight: 20, marginBottom: 10 }}>
+          If something fails to load, open the log and send it to the developer.
+        </Text>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Btn label="View log" kind="ghost" onPress={async () => setLogText(await getLog())} />
+          <Btn
+            label="Share log"
+            kind="solid"
+            onPress={async () => {
+              try {
+                await Share.share({ message: await getLog() });
+              } catch {}
+            }}
+          />
+          <Btn
+            label="Clear"
+            kind="ghost"
+            onPress={async () => {
+              await clearLog();
+              setLogText('');
+              Alert.alert('Log cleared');
+            }}
+          />
+        </View>
+        {logText ? (
+          <Text selectable style={{ color: colors.sub, fontSize: 10, marginTop: 10, fontFamily: 'monospace' }}>
+            {logText.split('\n').slice(-60).join('\n')}
+          </Text>
+        ) : null}
 
         <Text style={label}>Semantic Scholar API key (optional)</Text>
         <TextInput

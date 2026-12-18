@@ -4,6 +4,7 @@ import { Animated, AppState, Easing, Linking, Pressable, ScrollView, StyleSheet,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { cleanPaperHtml, fetchFullText, pdfCandidates } from '../api/papers';
+import { log } from '../log';
 import { fetchAsDataUrl } from '../api/images';
 import { Btn, Loading } from '../components/common';
 import { addReadingSeconds, addToLibrary, getLibraryEntry, getOffline, markFinished, saveOffline, setProgress } from '../db';
@@ -175,8 +176,8 @@ export default function ReaderScreen({ route, navigation }: any) {
         try {
           const data = await fetchAsDataUrl(u);
           web.current?.injectJavaScript(`window.__fixImg(${JSON.stringify(u)}, ${JSON.stringify(data)}); true;`);
-        } catch {
-          /* leave it broken */
+        } catch (e) {
+          log('image', `repair failed ${u.slice(0, 90)}`, e);
         }
       }
     };
@@ -222,7 +223,9 @@ export default function ReaderScreen({ route, navigation }: any) {
             await saveOffline(paper.id, t.html, t.baseUrl);
             text = t;
           }
-        } catch {}
+        } catch (e) {
+          log('reader', `full text failed for ${paper.arxivId}`, e);
+        }
       }
       if (!text && !cancelled) {
         setStatus('Looking for a free PDF…');
@@ -237,6 +240,7 @@ export default function ReaderScreen({ route, navigation }: any) {
             break;
           } catch (e: any) {
             lastErr = e?.message ?? String(e);
+            log('reader', `PDF candidate failed ${url}`, e);
           }
         }
         if (!text) setFailure(lastErr);
@@ -314,7 +318,10 @@ export default function ReaderScreen({ route, navigation }: any) {
         }
         return;
       }
-      if (m.imgs) return repairImages(m.imgs as string[]);
+      if (m.imgs) {
+        log('image', `${(m.imgs as string[]).length} image(s) failed in WebView, re-fetching`);
+        return repairImages(m.imgs as string[]);
+      }
       if (typeof m.a === 'number') setActive(m.a);
       if (typeof m.p === 'number') {
         setProg(m.p);
@@ -371,6 +378,8 @@ export default function ReaderScreen({ route, navigation }: any) {
           source={{ html: src.html, baseUrl: src.baseUrl }}
           injectedJavaScript={injected}
           onMessage={onMessage}
+          onError={(e: any) => log('reader', 'WebView error', e?.nativeEvent?.description)}
+          onHttpError={(e: any) => log('reader', `WebView HTTP ${e?.nativeEvent?.statusCode} ${String(e?.nativeEvent?.url).slice(0, 90)}`)}
           style={{ backgroundColor: colors.bg }}
           setSupportMultipleWindows={false}
           mixedContentMode="always"

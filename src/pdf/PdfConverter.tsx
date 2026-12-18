@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { View } from 'react-native';
 import { WebView } from 'react-native-webview';
+import { log } from '../log';
 import { CONVERT_JS, PDFJS_MAIN, PDFJS_WORKER } from './sources';
 
 export interface Converted {
@@ -26,10 +27,37 @@ export async function convertPdfBase64(
   b64: string,
   onProgress?: (page: number, total: number) => void,
 ): Promise<Converted> {
-  if (!isReady) await new Promise<void>((r) => readyWaiters.push(r));
+  if (!isReady) {
+    log('pdf', 'waiting for converter engine');
+    const ok = await new Promise<boolean>((r) => {
+      const t = setTimeout(() => r(false), 25000);
+      readyWaiters.push(() => {
+        clearTimeout(t);
+        r(true);
+      });
+    });
+    if (!ok) {
+      log('pdf', 'converter engine never started (WebView could not run pdf.js)');
+      throw new Error('PDF engine did not start on this device');
+    }
+  }
   return new Promise((resolve, reject) => {
     const id = nextId++;
-    pending.set(id, { resolve, reject, onProgress });
+    let watchdog: any;
+    const arm = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        pending.delete(id);
+        log('pdf', `converter stalled (no progress for 90s)`);
+        reject(new Error('PDF conversion stalled'));
+      }, 90000);
+    };
+    arm();
+    pending.set(id, {
+      resolve: (c) => (clearTimeout(watchdog), resolve(c)),
+      reject: (e) => (clearTimeout(watchdog), reject(e)),
+      onProgress: (p, t) => (arm(), onProgress?.(p, t)),
+    });
     host!.run(b64, id);
   });
 }
@@ -44,6 +72,9 @@ export function PdfConverterHost() {
 <script>
 (function(){
   var post=function(o){window.ReactNativeWebView.postMessage(JSON.stringify(o));};
+  window.onerror=function(m,s,l){post({log:'js error: '+m+' @'+l});};
+  window.addEventListener('unhandledrejection',function(e){post({log:'rejection: '+(e.reason&&e.reason.message||e.reason)});});
+  post({log:'engine boot, '+navigator.userAgent.replace(/.*(Chrome\/[\d.]+).*/,'$1')});
   var WORKER=${JSON.stringify(PDFJS_WORKER).replace(/<\//g, '<\\/')};
   pdfjsLib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([WORKER],{type:'application/javascript'}));
   window.__convert=async function(id,b64){
@@ -78,9 +109,12 @@ export function PdfConverterHost() {
       source={{ html, baseUrl: 'https://localhost/' }}
       originWhitelist={['*']}
       javaScriptEnabled
+      onError={(e: any) => log('pdf-js', 'WebView error', e?.nativeEvent?.description)}
       style={{ width: 300, height: 300 }}
       onMessage={(e: any) => {
         const m = JSON.parse(e.nativeEvent.data);
+        if (m.log) return log('pdf-js', m.log);
+        if (m.error && !pending.has(m.id)) log('pdf-js', 'error ' + m.error);
         if (m.ready) {
           isReady = true;
           readyWaiters.forEach((f) => f());
@@ -94,6 +128,7 @@ export function PdfConverterHost() {
           pending.delete(m.id);
           p.resolve(m.done);
         } else if (m.error) {
+          log('pdf-js', `convert error: ${m.error}`);
           pending.delete(m.id);
           p.reject(new Error(m.error));
         }

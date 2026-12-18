@@ -16,6 +16,9 @@ import SettingsScreen from './src/screens/SettingsScreen';
 import SimilarScreen from './src/screens/SimilarScreen';
 import { PdfConverterHost } from './src/pdf/PdfConverter';
 import { SettingsProvider, useSettings } from './src/settings';
+import { installGlobalLogging } from './src/log';
+
+installGlobalLogging();
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();

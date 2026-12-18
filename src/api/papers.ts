@@ -1,4 +1,5 @@
 import type { Paper } from '../types';
+import { log } from '../log';
 import { parseInput, Parsed } from './resolve';
 
 const S2 = 'https://api.semanticscholar.org';
@@ -23,6 +24,7 @@ async function s2fetch(path: string, init?: RequestInit): Promise<any> {
     const res = await fetch(S2 + path, { ...init, headers });
     if (res.ok) return res.json();
     lastStatus = res.status;
+    log('s2', `HTTP ${res.status} ${path.split('?')[0].slice(0, 70)}`);
     if (res.status === 429 || res.status >= 500) {
       await sleep(700);
       continue;
@@ -95,10 +97,16 @@ async function openAlexSearch(query: string, limit: number): Promise<Paper[]> {
 
 async function arxivLookup(id: string): Promise<Paper | null> {
   const res = await fetch(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`);
-  if (!res.ok) return null;
+  if (!res.ok) {
+    log('arxiv', `API HTTP ${res.status} for ${id}`);
+    return null;
+  }
   const xml = await res.text();
   const entry = xml.match(/<entry>([\s\S]*?)<\/entry>/)?.[1];
-  if (!entry) return null;
+  if (!entry) {
+    log('arxiv', `API returned no entry for ${id}`);
+    return null;
+  }
   const tag = (t: string) =>
     entry.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`))?.[1]?.replace(/\s+/g, ' ').trim();
   const title = tag('title');
@@ -134,8 +142,20 @@ export async function searchPapers(query: string, limit = 25): Promise<Paper[]> 
 export async function getPaper(key: string): Promise<Paper | null> {
   try {
     return fromS2(await s2fetch(`/graph/v1/paper/${encodeURIComponent(key)}?fields=${FIELDS}`));
-  } catch {
-    if (key.startsWith('ARXIV:')) return arxivLookup(key.slice(6));
+  } catch (e) {
+    log('lookup', `Semantic Scholar failed for ${key}`, e);
+    if (key.startsWith('ARXIV:')) {
+      const id = key.slice(6);
+      try {
+        const p = await arxivLookup(id);
+        if (p) return p;
+      } catch (e2) {
+        log('lookup', `arXiv API failed for ${id}`, e2);
+      }
+      // Last resort: the paper exists (the user pasted its id) even if no index knows it yet — still readable.
+      log('lookup', `using bare arXiv entry for ${id}`);
+      return { id: key, arxivId: id, title: `arXiv:${id}`, authors: [], pdfUrl: `https://arxiv.org/pdf/${id}` };
+    }
     return null;
   }
 }
@@ -252,16 +272,23 @@ export async function fetchFullText(arxivId: string): Promise<FullText | null> {
   for (const url of candidates) {
     try {
       const r = await fetch(url);
-      if (!r.ok) continue;
+      if (!r.ok) {
+        log('fulltext', `HTTP ${r.status} ${url}`);
+        continue;
+      }
       const html = await r.text();
-      if (html.length < 2000) continue;
+      if (html.length < 2000) {
+        log('fulltext', `too short (${html.length}) ${url}`);
+        continue;
+      }
+      log('fulltext', `ok ${html.length}B ${url}`);
       // arxiv.org/html writes images as "<id>v2/x.png" (relative to /html/), so the base must stay as-is;
       // honour an explicit <base href> if the page declares one.
       const declared = html.match(/<base[^>]+href=["']([^"']+)["']/i)?.[1];
       const baseUrl = declared ? new URL(declared, url).toString() : url.includes('ar5iv') ? url + '/' : url;
       return { html, baseUrl };
-    } catch {
-      /* try next */
+    } catch (e) {
+      log('fulltext', `fetch failed ${url}`, e);
     }
   }
   return null;

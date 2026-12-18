@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useRef, useState } from 'react';
 import { FlatList, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { log } from '../log';
 import { resolveInput, searchPapers } from '../api/papers';
 import { parseInput } from '../api/resolve';
 import { Empty, Header, Loading } from '../components/common';
@@ -49,6 +50,7 @@ export default function SearchScreen({ navigation }: any) {
         }
         setError('No paper found for that link. Try searching by its title.');
       } catch (e: any) {
+        log('search', `input failed: ${input.slice(0, 80)}`, e);
         setError(e?.message ?? 'Something went wrong. Check your connection.');
       } finally {
         setBusy('');
