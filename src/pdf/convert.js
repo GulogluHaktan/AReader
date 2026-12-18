@@ -87,6 +87,59 @@
     return out;
   }
 
+  // Figure regions: for each "Figure N:" caption, the area between the nearest body-text line above and the caption.
+  const FIG_CAP = /^(figure|fig\.)\s*\d+[.:]/i;
+  function findFigures(L, W, H) {
+    const figs = [];
+    if (!L.length) return figs;
+    const minX = Math.min(...L.map((l) => l.x));
+    const maxX = Math.max(...L.map((l) => l.x + l.w));
+    const mid = W / 2;
+    const twoCol = L.some((l) => l.col === 1);
+    for (const c of L) {
+      if (!FIG_CAP.test(c.text)) continue;
+      let bx0 = minX, bx1 = maxX;
+      if (twoCol && c.col === 0) bx1 = mid;
+      else if (twoCol && c.col === 1) bx0 = mid;
+      const inB = (l) => { const cx = l.x + l.w / 2; return cx >= bx0 - 2 && cx <= bx1 + 2; };
+      const above = L.filter((l) => l !== c && l.y > c.y + c.size * 0.5 && inB(l));
+      const body = above
+        .filter((l) => l.text.length >= 45 && l.w >= (bx1 - bx0) * 0.7)
+        .sort((a, b) => a.y - b.y)[0];
+      const bottom = c.y + c.size * 0.95;
+      const top = body ? body.y - 3 : above.length ? Math.min(H - 10, Math.max(...above.map((l) => l.y + l.size)) + 4) : H - 30;
+      const h = top - bottom;
+      if (h < 50 || h > H * 0.8) continue;
+      const x0 = Math.max(0, bx0 - 4), x1 = Math.min(W, bx1 + 4);
+      L.forEach((l) => { if (l !== c && l.y > bottom && l.y < top && inB(l)) l.drop = true; });
+      figs.push({ cap: c, x0, x1, y0: bottom, y1: top });
+    }
+    return figs;
+  }
+
+  // Render the page once, crop each figure region to a JPEG data URL (needs a DOM canvas; skipped in Node).
+  async function renderFigures(page, vp1, figs) {
+    const s = Math.min(2.2, 1500 / vp1.width);
+    const vp = page.getViewport({ scale: s });
+    const cv = document.createElement('canvas');
+    cv.width = Math.ceil(vp.width);
+    cv.height = Math.ceil(vp.height);
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    for (const f of figs) {
+      const sx = Math.floor(f.x0 * s), sy = Math.floor((vp1.height - f.y1) * s);
+      const sw = Math.ceil((f.x1 - f.x0) * s), sh = Math.ceil((f.y1 - f.y0) * s);
+      const out = document.createElement('canvas');
+      out.width = sw;
+      out.height = sh;
+      out.getContext('2d').drawImage(cv, sx, sy, sw, sh, 0, 0, sw, sh);
+      f.cap.figSrc = out.toDataURL('image/jpeg', 0.82);
+    }
+    cv.width = cv.height = 0;
+  }
+
   const HEAD_WORDS = /^(abstract|references|bibliography|acknowledg(e)?ments?|appendix|introduction|conclusions?|related work|discussion|results|methods?|background)\b/i;
   const NUM_HEAD = /^(\d{1,2}(\.\d{1,2}){0,2}|[A-Z](\.\d{1,2})?|[IVX]{1,5})[.)]?\s+[A-Z][^.]{1,90}$/;
 
@@ -100,6 +153,10 @@
       const tc = await page.getTextContent();
       const lines = pageLines(tc.items, vp.width, vp.height);
       lines.forEach((l) => { l.rel = l.y / vp.height; l.page = p; });
+      const figs = findFigures(lines, vp.width, vp.height);
+      if (figs.length && typeof document !== 'undefined') {
+        try { await renderFigures(page, vp, figs); } catch (e) { figs.forEach((f) => { f.cap.figSrc = null; }); }
+      }
       pages.push(lines);
       if (onProgress) onProgress(p, n);
     }
@@ -114,6 +171,7 @@
     }));
     const kept = [];
     pages.forEach((ls) => ls.forEach((l) => {
+      if (l.drop) return;
       const edge = l.rel > 0.93 || l.rel < 0.07;
       if (edge && (/^\d{1,4}$/.test(l.text) || (n > 3 && freq[norm(l.text)] >= Math.max(3, n * 0.4)))) return;
       if (/^arxiv:\d{4}\.\d{4,5}/i.test(l.text) && l.size < 12) return;
@@ -162,6 +220,7 @@
         (prev && prev.col === l.col && prev.page === l.page && l.x - prev.x > l.size * 0.8 && prev.w < 0 );
       if (newPara) {
         endPara();
+        if (l.figSrc) blocks.push({ type: 'img', src: l.figSrc });
         para = { type: /^(figure|fig\.|table)\s*\d+[.:]/i.test(t) ? 'cap' : inRefs ? 'ref' : 'p', text: t };
       } else if (para) {
         if (/[-‐­]$/.test(para.text) && /^[a-z]/.test(t)) para.text = para.text.replace(/[-‐­]$/, '') + t;
@@ -189,7 +248,8 @@
     let html = '';
     if (title) html += '<h1>' + esc(title) + '</h1>';
     for (const b of merged) {
-      if (b.type === 'h') html += '<h' + b.level + '>' + esc(b.text) + '</h' + b.level + '>';
+      if (b.type === 'img') html += '<img class="pfig" src="' + b.src + '">';
+      else if (b.type === 'h') html += '<h' + b.level + '>' + esc(b.text) + '</h' + b.level + '>';
       else html += '<p class="' + b.type + '">' + esc(b.text) + '</p>';
     }
     return { title, html, pages: n, chars: html.length };

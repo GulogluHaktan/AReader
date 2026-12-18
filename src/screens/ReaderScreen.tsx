@@ -128,8 +128,13 @@ const bridge = (initialCss: string, restore: number, proxy: boolean) => `
     if (t) return;
     t=setTimeout(function(){ t=null; post({p:ratio(),a:active()}); }, 250);
   }, {passive:true});
-  function restore(){ var h=document.documentElement.scrollHeight-window.innerHeight; window.scrollTo(0, ${restore}*h); }
-  setTimeout(restore, 200); window.addEventListener('load', function(){ setTimeout(restore, 350); });
+  // Resume: re-apply the saved position while the page is still growing (late images), until the reader scrolls by hand.
+  var moved=false, target=${restore};
+  ['touchstart','wheel','keydown','mousedown'].forEach(function(ev){ window.addEventListener(ev,function(){ moved=true; },{passive:true}); });
+  function restore(){ if(moved||!target) return; var h=document.documentElement.scrollHeight-window.innerHeight; if(h>0) window.scrollTo(0, target*h); }
+  [].forEach.call(document.images,function(im){ if(!im.complete) im.addEventListener('load',restore); });
+  [150,400,800,1500,2500].forEach(function(ms){ setTimeout(restore,ms); });
+  window.addEventListener('load', function(){ setTimeout(restore, 350); });
 })(); true;`;
 
 const QUICK: [string, RegExp][] = [
